@@ -11,14 +11,12 @@ st.set_page_config(page_title="หมอดินอัจฉริยะ v2", l
 st.title("🌱 แอปหมอดินอัจฉริยะ (Smart Soil Doctor v2)")
 st.write("ระบบวิเคราะห์ดิน แนะนำการใส่ปุ๋ยเฉพาะแปลง บันทึกประวัติ และ Export PDF")
 
-# --- FUNCTION กรองข้อความให้ปลอดภัยสำหรับ FPDF ---
 def safe_ascii(text):
     if not isinstance(text, str):
         text = str(text)
     cleaned = re.sub(r'[^\x20-\x7E]', '', text).strip()
     return cleaned if cleaned else "N/A"
 
-# --- 1. FUNCTION เชื่อมต่อ PostGIS & บันทึกประวัติ ---
 def get_db_connection():
     return psycopg2.connect(
         host="localhost", port=5432, database="smart_soil_db",
@@ -95,7 +93,6 @@ def load_analysis_history():
     except Exception:
         return []
 
-# --- 2. FUNCTION สร้างไฟล์ PDF ---
 def generate_pdf_report(crop_type, area_rai, lat, lon, soil_info, ph, ec, n, p, k):
     crop_map = {
         "ทุเรียน (v1)": "Durian (v1)", "ข้าว (นาปี)": "In-season Rice",
@@ -143,14 +140,12 @@ def generate_pdf_report(crop_type, area_rai, lat, lon, soil_info, ph, ec, n, p, 
 
     return bytes(pdf.output())
 
-# --- ฐานข้อมูลจังหวัด/อำเภอ ---
 PROVINCE_COORDS = {
     "นครราชสีมา": {"lat": 14.9799, "lon": 102.0978, "districts": {"เมืองนครราชสีมา": (14.9799, 102.0978), "ด่านขุนทด": (15.2138, 101.7701), "ครบุรี": (14.5255, 102.1818)}},
     "ขอนแก่น": {"lat": 16.4322, "lon": 102.8236, "districts": {"เมืองขอนแก่น": (16.4322, 102.8236), "ชุมแพ": (16.5447, 102.0988)}},
     "สุพรรณบุรี": {"lat": 14.4745, "lon": 100.1176, "districts": {"เมืองสุพรรณบุรี": (14.4745, 100.1176), "เดิมบางนางบวช": (14.8322, 100.0888)}}
 }
 
-# --- SIDEBAR UI ---
 st.sidebar.header("1. ข้อมูลการเพาะปลูก")
 crop_type = st.sidebar.selectbox("เลือกชนิดพืช", ["ทุเรียน (v1)", "ข้าว (นาปี)", "ข้าว (นาปรัง)", "มันสำปะหลัง", "อ้อย", "ข้าวโพดเลี้ยงสัตว์"])
 area_rai = st.sidebar.number_input("ขนาดพื้นที่ปลูก (ไร่)", min_value=0.5, value=5.0, step=0.5)
@@ -178,7 +173,6 @@ if use_sensor:
 else:
     ph_input, ec_input, n_input, p_input, k_input = 5.5, 0.5, 25, 10, 35
 
-# --- TAB CONTROL ---
 tab1, tab2 = st.tabs(["🌾 ประมวลผลคำแนะนำเฉพาะแปลง", "📜 ประวัติการตรวจวัดดินย้อนหลัง"])
 
 with tab1:
