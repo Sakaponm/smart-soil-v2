@@ -11,21 +11,23 @@ st.set_page_config(page_title="หมอดินอัจฉริยะ v2", l
 st.title("🌱 แอปหมอดินอัจฉริยะ (Smart Soil Doctor v2)")
 st.write("ระบบวิเคราะห์ดิน แนะนำการใส่ปุ๋ยเฉพาะแปลง บันทึกประวัติ และ Export PDF")
 
+# --- INITIALIZE SESSION HISTORY ---
+if 'history_list' not in st.session_state:
+    st.session_state['history_list'] = []
+
 def safe_ascii(text):
     if not isinstance(text, str):
         text = str(text)
     cleaned = re.sub(r'[^\x20-\x7E]', '', text).strip()
     return cleaned if cleaned else "N/A"
 
-def get_db_connection():
-    return psycopg2.connect(
-        host="localhost", port=5432, database="smart_soil_db",
-        user="postgres", password="mysecretpassword", connect_timeout=2
-    )
-
+# --- 1. FUNCTION เชื่อมต่อ PostGIS & บันทึกประวัติ ---
 def get_soil_series_from_postgis(lat, lon):
     try:
-        conn = get_db_connection()
+        conn = psycopg2.connect(
+            host="localhost", port=5432, database="smart_soil_db",
+            user="postgres", password="mysecretpassword", connect_timeout=2
+        )
         cursor = conn.cursor()
         query = """
             SELECT series_name, soil_texture 
@@ -44,55 +46,22 @@ def get_soil_series_from_postgis(lat, lon):
     return {"name": "Korat Series", "texture": "Sandy Loam", "source": "Backup Coordinate System"}
 
 def save_analysis_history(crop_type, area_rai, lat, lon, ph, ec, n, p, k):
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        create_table_query = """
-            CREATE TABLE IF NOT EXISTS soil_analysis_history (
-                id SERIAL PRIMARY KEY,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                crop_type VARCHAR(100),
-                area_rai FLOAT,
-                latitude FLOAT,
-                longitude FLOAT,
-                ph_value FLOAT,
-                ec_value FLOAT,
-                n_val INT,
-                p_val INT,
-                k_val INT
-            );
-        """
-        cursor.execute(create_table_query)
-        insert_query = """
-            INSERT INTO soil_analysis_history 
-            (crop_type, area_rai, latitude, longitude, ph_value, ec_value, n_val, p_val, k_val)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
-        """
-        cursor.execute(insert_query, (crop_type, area_rai, lat, lon, ph, ec, n, p, k))
-        conn.commit()
-        cursor.close()
-        conn.close()
-        return True
-    except Exception:
-        return False
+    # บันทึกลง Session State เพื่อให้ใช้งานบน Streamlit Cloud ได้ทันที
+    new_entry = {
+        "วันที่-เวลา": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "ชนิดพืช": crop_type,
+        "พื้นที่ (ไร่)": area_rai,
+        "พิกัด (Lat, Lon)": f"{lat:.4f}, {lon:.4f}",
+        "pH": ph,
+        "EC (mS/cm)": ec,
+        "N (mg/kg)": n,
+        "P (mg/kg)": p,
+        "K (mg/kg)": k
+    }
+    st.session_state['history_list'].insert(0, new_entry)
+    return True
 
-def load_analysis_history():
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        query = """
-            SELECT created_at, crop_type, area_rai, latitude, longitude, ph_value, ec_value, n_val, p_val, k_val 
-            FROM soil_analysis_history 
-            ORDER BY created_at DESC LIMIT 10;
-        """
-        cursor.execute(query)
-        rows = cursor.fetchall()
-        cursor.close()
-        conn.close()
-        return rows
-    except Exception:
-        return []
-
+# --- 2. FUNCTION สร้างไฟล์ PDF ---
 def generate_pdf_report(crop_type, area_rai, lat, lon, soil_info, ph, ec, n, p, k):
     crop_map = {
         "ทุเรียน (v1)": "Durian (v1)", "ข้าว (นาปี)": "In-season Rice",
@@ -140,12 +109,14 @@ def generate_pdf_report(crop_type, area_rai, lat, lon, soil_info, ph, ec, n, p, 
 
     return bytes(pdf.output())
 
+# --- ฐานข้อมูลจังหวัด/อำเภอ ---
 PROVINCE_COORDS = {
     "นครราชสีมา": {"lat": 14.9799, "lon": 102.0978, "districts": {"เมืองนครราชสีมา": (14.9799, 102.0978), "ด่านขุนทด": (15.2138, 101.7701), "ครบุรี": (14.5255, 102.1818)}},
     "ขอนแก่น": {"lat": 16.4322, "lon": 102.8236, "districts": {"เมืองขอนแก่น": (16.4322, 102.8236), "ชุมแพ": (16.5447, 102.0988)}},
     "สุพรรณบุรี": {"lat": 14.4745, "lon": 100.1176, "districts": {"เมืองสุพรรณบุรี": (14.4745, 100.1176), "เดิมบางนางบวช": (14.8322, 100.0888)}}
 }
 
+# --- SIDEBAR UI ---
 st.sidebar.header("1. ข้อมูลการเพาะปลูก")
 crop_type = st.sidebar.selectbox("เลือกชนิดพืช", ["ทุเรียน (v1)", "ข้าว (นาปี)", "ข้าว (นาปรัง)", "มันสำปะหลัง", "อ้อย", "ข้าวโพดเลี้ยงสัตว์"])
 area_rai = st.sidebar.number_input("ขนาดพื้นที่ปลูก (ไร่)", min_value=0.5, value=5.0, step=0.5)
@@ -173,6 +144,7 @@ if use_sensor:
 else:
     ph_input, ec_input, n_input, p_input, k_input = 5.5, 0.5, 25, 10, 35
 
+# --- TAB CONTROL ---
 tab1, tab2 = st.tabs(["🌾 ประมวลผลคำแนะนำเฉพาะแปลง", "📜 ประวัติการตรวจวัดดินย้อนหลัง"])
 
 with tab1:
@@ -188,9 +160,8 @@ with tab1:
 
     if st.button("ประมวลผลคำแนะนำและบันทึกประวัติ"):
         st.session_state['processed'] = True
-        saved = save_analysis_history(crop_type, area_rai, selected_lat, selected_lon, ph_input, ec_input, n_input, p_input, k_input)
-        if saved:
-            st.toast("✅ บันทึกประวัติลงฐานข้อมูลเรียบร้อยแล้ว!", icon="💾")
+        save_analysis_history(crop_type, area_rai, selected_lat, selected_lon, ph_input, ec_input, n_input, p_input, k_input)
+        st.toast("✅ บันทึกประวัติเรียบร้อยแล้ว!", icon="💾")
 
     if st.session_state.get('processed'):
         st.markdown("---")
@@ -231,22 +202,8 @@ with tab1:
 
 with tab2:
     st.subheader("📜 ประวัติการประมวลผลและการตรวจวัดดินย้อนหลัง")
-    history_data = load_analysis_history()
     
-    if history_data:
-        history_list = []
-        for row in history_data:
-            history_list.append({
-                "วันที่-เวลา": row[0].strftime("%Y-%m-%d %H:%M"),
-                "ชนิดพืช": row[1],
-                "พื้นที่ (ไร่)": row[2],
-                "พิกัด (Lat, Lon)": f"{row[3]:.4f}, {row[4]:.4f}",
-                "pH": row[5],
-                "EC (mS/cm)": row[6],
-                "N (mg/kg)": row[7],
-                "P (mg/kg)": row[8],
-                "K (mg/kg)": row[9]
-            })
-        st.table(history_list)
+    if st.session_state['history_list']:
+        st.table(st.session_state['history_list'])
     else:
-        st.info("ยังไม่มีข้อมูลประวัติในระบบ หรือยังไม่ได้เชื่อมต่อกับฐานข้อมูล PostgreSQL")
+        st.info("ยังไม่มีข้อมูลประวัติในรอบการทำงานนี้ (กดปุ่ม 'ประมวลผลคำแนะนำและบันทึกประวัติ' เพื่อเพิ่มข้อมูล)")
